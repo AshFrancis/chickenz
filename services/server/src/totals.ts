@@ -1,12 +1,28 @@
 // World totals' request handling: who a report comes from, and whether its body is usable.
 
-const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+/**
+ * Whether a peer is the reverse proxy in front of us: loopback (nginx/Caddy on the host) or a
+ * private address (Traefik on the Docker network). The app's port is never exposed publicly.
+ */
+function isProxy(peer: string): boolean {
+  const ip = peer.startsWith("::ffff:") ? peer.slice(7) : peer;
+  if (ip === "::1" || /^127\./.test(ip) || /^10\./.test(ip) || /^192\.168\./.test(ip)) return true;
+  const m = /^172\.(\d+)\./.exec(ip);
+  if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return true;
+  return /^f[cd][0-9a-f]{2}:/i.test(ip);
+}
 
 /**
- * The client's address. Every region runs behind a reverse proxy on the same host, so a loopback
- * peer means the proxy: then the client is the last X-Forwarded-For entry, the one the proxy itself
- * appended (earlier entries and X-Real-IP can come from the client), else X-Real-IP.
+ * The client's address. Behind the proxy, the client is the last X-Forwarded-For entry, the one the
+ * proxy itself appended (earlier entries and X-Real-IP can come from the client), else X-Real-IP.
  */
+export function clientIp(peer: string | undefined, headers: Headers): string {
+  if (!peer || !isProxy(peer)) return peer ?? "unknown";
+  const fwd = headers.get("x-forwarded-for")?.split(",").map((s) => s.trim()).filter(Boolean);
+  if (fwd?.length) return fwd[fwd.length - 1]!;
+  return headers.get("x-real-ip")?.trim() || peer;
+}
+
 /** The key one client reports under: an IPv6 address by its /64, which one machine can hold whole. */
 export function clientKey(ip: string): string {
   if (!ip.includes(":") || ip.startsWith("::ffff:")) return ip;
@@ -15,13 +31,6 @@ export function clientKey(ip: string): string {
   const t = tail ? tail.split(":") : [];
   const groups = ip.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
   return groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(":") + "::/64";
-}
-
-export function clientIp(peer: string | undefined, headers: Headers): string {
-  if (!peer || !LOOPBACK.has(peer)) return peer ?? "unknown";
-  const fwd = headers.get("x-forwarded-for")?.split(",").map((s) => s.trim()).filter(Boolean);
-  if (fwd?.length) return fwd[fwd.length - 1]!;
-  return headers.get("x-real-ip")?.trim() || peer;
 }
 
 /** One accepted report per key per `gapMs`; at most `maxKeys` remembered. */
