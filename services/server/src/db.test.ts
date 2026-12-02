@@ -25,6 +25,9 @@ import {
   pruneBotVsBotTranscripts,
   getCasualElo,
   updateCasualElo,
+  addTally,
+  getTotals,
+  TALLY_CAPS,
 } from "./db";
 import type { MatchRecord, ProofArtifacts } from "./db";
 
@@ -631,5 +634,25 @@ describe("migration idempotency", () => {
     expect(async () => {
       await import("./db");
     }).not.toThrow();
+  });
+});
+
+describe("world totals", () => {
+  test("adds reports, caps each count and ignores junk", () => {
+    const before = getTotals();
+    addTally({ matches: 1, kos: 4, taunts: 3 });
+    addTally({ matches: 7, kos: 1_000_000, bogus: 5, taunts: -2, doubleJumps: "x" });
+    const after = getTotals();
+    expect((after.matches ?? 0) - (before.matches ?? 0)).toBe(2);
+    expect((after.kos ?? 0) - (before.kos ?? 0)).toBe(4 + TALLY_CAPS.kos!);
+    expect((after.taunts ?? 0) - (before.taunts ?? 0)).toBe(3);
+    expect(after.bogus).toBeUndefined();
+    expect(after.doubleJumps ?? 0).toBe(before.doubleJumps ?? 0);
+  });
+  test("a count exactly at its cap is kept whole; one over is cut to the cap", () => {
+    const before = getTotals().damage ?? 0;
+    addTally({ damage: TALLY_CAPS.damage! });
+    addTally({ damage: TALLY_CAPS.damage! + 1 });
+    expect((getTotals().damage ?? 0) - before).toBe(2 * TALLY_CAPS.damage!);
   });
 });

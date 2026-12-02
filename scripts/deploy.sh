@@ -13,7 +13,9 @@
 set -euo pipefail
 
 # ── Server definitions ─────────────────────────────────────────
-US_SERVER="root@178.156.244.26"
+# US is ash-server1 (OVH, Docker + Traefik), reached over Tailscale only. It builds from the
+# pushed main branch (client included), so only server deploys reach it; client-only skips it.
+US_SERVER="ubuntu@100.80.126.19"
 EU_SERVER="root@89.167.92.60"
 ASIA_SERVER="root@5.223.61.107"
 
@@ -56,6 +58,21 @@ deploy_to_server() {
   local region="$1"
   local server="${SERVERS[$region]}"
   log "[$region] Deploying to $server..."
+
+  if [ "$region" = "us" ]; then
+    # Rebuilds and restarts the container from GitHub's main: only for server deploys
+    if [ "$MODE" != "server" ] && [ "$MODE" != "both" ]; then
+      warn "[$region] Skipped: US only deploys pushed main (use 'server us')."
+      return
+    fi
+    if ssh $SSH_OPTS "$server" /opt/ash-server1/scripts/deploy-from-git.sh chickenz; then
+      log "[$region] Done."
+    else
+      err "[$region] Failed (is Tailscale up?). Carrying on with the other regions."
+      FAILED="$FAILED $region"
+    fi
+    return
+  fi
 
   if [ "$MODE" = "server" ] || [ "$MODE" = "both" ]; then
     log "[$region] Git pull..."
@@ -100,9 +117,14 @@ fi
 
 # --- Deploy to target servers ---
 
+FAILED=""
 TARGETS=$(get_targets)
 for target in $TARGETS; do
   deploy_to_server "$target"
 done
 
+if [ -n "$FAILED" ]; then
+  err "Deploy failed for:$FAILED"
+  exit 1
+fi
 log "Deploy complete! Regions: $TARGETS"

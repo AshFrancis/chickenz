@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import { GameRoom, type SocketData } from "./GameRoom";
 import { TournamentRoom } from "./TournamentRoom";
+import { clientIp, clientKey, parseTally, readCapped, ReportLimiter } from "./totals";
 import type { ClientMessage, RoomInfo, GameMode, InputMessage } from "./protocol";
 import { generateJoinCode, validateTournamentConfig, validatePartialTournamentConfig } from "./protocol";
 import {
@@ -24,6 +25,8 @@ import {
   getCasualElo,
   updateCasualElo,
   getLeaderboard,
+  addTally,
+  getTotals,
   insertMatch,
   updateProofStatus,
   getRecentMatches,
@@ -442,6 +445,14 @@ const corsHeaders: Record<string, string> = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 };
 
+// The totals are public and read from other sites (patch.gg); reports are sent as text/plain so
+// browsers make no preflight
+const totalsHeaders: Record<string, string> = { ...corsHeaders, "Access-Control-Allow-Origin": "*" };
+
+// One match report per client per 20 s: a match takes longer than that
+const tallyLimiter = new ReportLimiter(20_000);
+const MAX_TALLY_BYTES = 4096;
+
 // Simple per-IP rate limiter for HTTP API endpoints
 const httpRateMap = new Map<string, { count: number; resetAt: number }>();
 const HTTP_RATE_WINDOW = 60_000; // 1 minute window
@@ -483,8 +494,9 @@ const server = Bun.serve<SocketData>({
     }
 
     // Rate limit API endpoints
-    if (url.pathname.startsWith("/api/")) {
-      const ip = server.requestIP(req)?.address ?? "unknown";
+    // Totals have their own limits; on cross-site title screens they'd fill the shared bucket
+    if (url.pathname.startsWith("/api/") && url.pathname !== "/api/totals" && url.pathname !== "/api/tally") {
+      const ip = clientKey(clientIp(server.requestIP(req)?.address, req.headers));
       if (!checkHttpRate(ip)) {
         return Response.json({ error: "Too many requests" }, { status: 429, headers: corsHeaders });
       }
@@ -623,6 +635,32 @@ const server = Bun.serve<SocketData>({
         return Response.json(saved, { headers: corsHeaders });
       }
       return Response.json({ error: "Transcript not found" }, { status: 404, headers: corsHeaders });
+    }
+
+    // World totals: every site's matches add to them, and any site's title screen reads them
+    if (url.pathname === "/api/totals") {
+      return Response.json(getTotals(), { headers: totalsHeaders });
+    }
+    if (req.method === "POST" && url.pathname === "/api/tally") {
+      const ip = clientKey(clientIp(server.requestIP(req)?.address, req.headers));
+      const at = Date.now();
+      if (!tallyLimiter.take(ip, at)) return new Response(null, { status: 429, headers: totalsHeaders });
+      // A report is a few hundred bytes: stop reading past the cap, and keep the slot used
+      const text = await readCapped(req, MAX_TALLY_BYTES).catch(() => "");
+      if (text === null) return new Response(null, { status: 413, headers: totalsHeaders });
+      const tally = parseTally(text);
+      if (!tally) {
+        tallyLimiter.release(ip, at);
+        return new Response(null, { status: 400, headers: totalsHeaders });
+      }
+      try {
+        addTally(tally);
+      } catch (err) {
+        tallyLimiter.release(ip, at);
+        console.error("[totals] not added", err);
+        return new Response(null, { status: 500, headers: totalsHeaders });
+      }
+      return new Response(null, { status: 204, headers: totalsHeaders });
     }
 
     // Leaderboard endpoint

@@ -91,6 +91,13 @@ db.exec(`
   )
 `);
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS world_totals (
+    key TEXT PRIMARY KEY,
+    value INTEGER NOT NULL DEFAULT 0
+  )
+`);
+
 // ── Schema migrations ─────────────────────────────────────
 // Tracked via PRAGMA user_version. Each entry maps to a version number (1-based).
 // Existing DBs with untracked columns will have try-catch applied, then version set.
@@ -610,4 +617,36 @@ export function backupDatabase(): void {
   } catch {
     /* ignore */
   }
+}
+
+// ── World totals (the title screen's running counts, from every match on every site) ──
+
+/** Each count's most per match: a report above it is capped, so one client can't inflate a total far. */
+export const TALLY_CAPS: Record<string, number> = {
+  matches: 1,
+  kos: 300,
+  doubleJumps: 5000,
+  taunts: 2000,
+  metres: 100000,
+  damage: 100000,
+  players: 1,
+};
+
+const stmtAddTotal = db.prepare(
+  "INSERT INTO world_totals (key, value) VALUES ($key, $by) ON CONFLICT(key) DO UPDATE SET value = value + $by",
+);
+const stmtTotals = db.prepare("SELECT key, value FROM world_totals");
+
+/** Adds one match's counts; unknown keys, non-numbers and non-positive values are ignored. */
+export const addTally = db.transaction((tally: Record<string, unknown>): void => {
+  for (const [key, cap] of Object.entries(TALLY_CAPS)) {
+    const n = Math.floor(Number(tally[key]));
+    if (Number.isFinite(n) && n > 0) stmtAddTotal.run({ $key: key, $by: Math.min(n, cap) });
+  }
+});
+
+export function getTotals(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of stmtTotals.all() as { key: string; value: number }[]) out[r.key] = r.value;
+  return out;
 }

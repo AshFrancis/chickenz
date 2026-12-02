@@ -188,7 +188,7 @@ bun test ./services/server/src/db.test.ts
 
 ## Deployment
 
-Deployment targets three production servers (US, EU, Asia). See `CLAUDE.md` for full infrastructure details.
+Deployment targets three production servers (US, EU, Asia).
 
 ### Using deploy script (Linux/modern bash only)
 
@@ -211,10 +211,12 @@ macOS ships bash 3.2 which does not support `declare -A`. Deploy manually:
 cd apps/client && npx vite build && cd ../..
 
 # Copy to each server
-scp -r apps/client/dist/* root@178.156.244.26:/root/chickenz/services/server/public/   # US
 scp -r apps/client/dist/* root@89.167.92.60:/root/chickenz/services/server/public/      # EU
 scp -r apps/client/dist/* root@5.223.61.107:/root/chickenz/services/server/public/      # Asia
 ```
+
+US (chickenz.io) runs on ash-server1 in Docker and builds from the pushed `main`:
+`ssh ubuntu@100.80.126.19 /opt/ash-server1/scripts/deploy-from-git.sh chickenz` (Tailscale only).
 
 Static file changes do not require a server restart. For server code changes, SSH in and restart the Bun process.
 
