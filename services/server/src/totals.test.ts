@@ -34,11 +34,24 @@ describe("ReportLimiter", () => {
   test("a refused body hands its slot back", () => {
     const l = new ReportLimiter(20_000);
     expect(l.take("a", 0)).toBe(true);
-    l.release("a");
+    l.release("a", 0);
     expect(l.take("a", 1)).toBe(true);
   });
-  test("never remembers more than maxKeys, even when all are recent", () => {
+  test("a late refusal doesn't free a newer claim's slot", () => {
+    const l = new ReportLimiter(20_000);
+    expect(l.take("a", 0)).toBe(true);
+    expect(l.take("a", 20_000)).toBe(true);
+    l.release("a", 0);
+    expect(l.take("a", 20_100)).toBe(false);
+  });
+  test("at most perMinute reports across all clients, then room again a minute on", () => {
     const l = new ReportLimiter(20_000, 3);
+    const got = ["a", "b", "c", "d"].map((k, i) => l.take(k, i));
+    expect(got).toEqual([true, true, true, false]);
+    expect(l.take("d", 60_000)).toBe(true);
+  });
+  test("never remembers more than maxKeys, even when all are recent", () => {
+    const l = new ReportLimiter(20_000, 1000, 3);
     for (let i = 0; i < 10; i++) l.take(`k${i}`, 1000 + i);
     expect(l.size).toBe(3);
     expect(l.take("k9", 1010)).toBe(false);

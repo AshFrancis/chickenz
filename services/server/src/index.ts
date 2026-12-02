@@ -493,8 +493,9 @@ const server = Bun.serve<SocketData>({
     }
 
     // Rate limit API endpoints
-    if (url.pathname.startsWith("/api/")) {
-      const ip = clientIp(server.requestIP(req)?.address, req.headers);
+    // Totals have their own limits; on cross-site title screens they'd fill the shared bucket
+    if (url.pathname.startsWith("/api/") && url.pathname !== "/api/totals" && url.pathname !== "/api/tally") {
+      const ip = server.requestIP(req)?.address ?? "unknown";
       if (!checkHttpRate(ip)) {
         return Response.json({ error: "Too many requests" }, { status: 429, headers: corsHeaders });
       }
@@ -641,13 +642,20 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "POST" && url.pathname === "/api/tally") {
       const ip = clientIp(server.requestIP(req)?.address, req.headers);
-      if (!tallyLimiter.take(ip)) return new Response(null, { status: 429, headers: totalsHeaders });
+      const at = Date.now();
+      if (!tallyLimiter.take(ip, at)) return new Response(null, { status: 429, headers: totalsHeaders });
       const tally = parseTally(await req.text().catch(() => ""));
       if (!tally) {
-        tallyLimiter.release(ip);
+        tallyLimiter.release(ip, at);
         return new Response(null, { status: 400, headers: totalsHeaders });
       }
-      addTally(tally);
+      try {
+        addTally(tally);
+      } catch (err) {
+        tallyLimiter.release(ip, at);
+        console.error("[totals] not added", err);
+        return new Response(null, { status: 500, headers: totalsHeaders });
+      }
       return new Response(null, { status: 204, headers: totalsHeaders });
     }
 

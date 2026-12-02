@@ -14,11 +14,16 @@ export function clientIp(peer: string | undefined, headers: Headers): string {
   return headers.get("x-real-ip")?.trim() || peer;
 }
 
-/** One accepted report per key per `gapMs`; at most `maxKeys` remembered. */
+/**
+ * One accepted report per key per `gapMs`, and at most `perMinute` across all keys (addresses can be
+ * faked if the proxy passes a client's header through); at most `maxKeys` remembered.
+ */
 export class ReportLimiter {
   private last = new Map<string, number>();
+  private recent: number[] = [];
   constructor(
     private readonly gapMs: number,
+    private readonly perMinute = 60,
     private readonly maxKeys = 50_000,
   ) {}
 
@@ -28,12 +33,18 @@ export class ReportLimiter {
    */
   take(key: string, now = Date.now()): boolean {
     if (now - (this.last.get(key) ?? -Infinity) < this.gapMs) return false;
+    while (this.recent.length && now - this.recent[0]! >= 60_000) this.recent.shift();
+    if (this.recent.length >= this.perMinute) return false;
+    this.recent.push(now);
     this.record(key, now);
     return true;
   }
 
-  release(key: string): void {
-    this.last.delete(key);
+  /** Hands back the slot claimed at `at`, unless a newer claim has replaced it. */
+  release(key: string, at: number): void {
+    if (this.last.get(key) === at) this.last.delete(key);
+    const i = this.recent.lastIndexOf(at);
+    if (i >= 0) this.recent.splice(i, 1);
   }
 
   private record(key: string, now: number): void {
