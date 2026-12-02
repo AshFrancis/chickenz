@@ -13,7 +13,9 @@
 set -euo pipefail
 
 # ── Server definitions ─────────────────────────────────────────
-US_SERVER="root@178.156.244.26"
+# US is ash-server1 (OVH, Docker + Traefik), reached over Tailscale only. It builds from the
+# pushed main branch, so `server us` and `client` there both mean: deploy what's on GitHub.
+US_SERVER="ubuntu@100.80.126.19"
 EU_SERVER="root@89.167.92.60"
 ASIA_SERVER="root@5.223.61.107"
 
@@ -56,6 +58,12 @@ deploy_to_server() {
   local region="$1"
   local server="${SERVERS[$region]}"
   log "[$region] Deploying to $server..."
+
+  if [ "$region" = "us" ]; then
+    ssh $SSH_OPTS "$server" /opt/ash-server1/scripts/deploy-from-git.sh chickenz
+    log "[$region] Done."
+    return
+  fi
 
   if [ "$MODE" = "server" ] || [ "$MODE" = "both" ]; then
     log "[$region] Git pull..."

@@ -133,9 +133,9 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     strategy:
       fail-fast: false
+      # US (chickenz.io) is on ash-server1, which deploys over Tailscale with its own script
       matrix:
         server:
-          - { ip: "178.156.244.26", region: "us",   domain: "us.chickenz.io" }
           - { ip: "89.167.92.60",   region: "eu",   domain: "eu.chickenz.io" }
           - { ip: "5.223.61.107",   region: "asia", domain: "asia.chickenz.io" }
     steps:
