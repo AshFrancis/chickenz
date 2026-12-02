@@ -8,7 +8,9 @@ describe("clientIp", () => {
     expect(clientIp("203.0.113.5", h({ "x-real-ip": "1.2.3.4" }))).toBe("203.0.113.5");
   });
   test("behind the local proxy, the last X-Forwarded-For entry (the proxy's) wins over a client's X-Real-IP", () => {
-    expect(clientIp("::1", h({ "x-forwarded-for": "6.6.6.6, 198.51.100.8", "x-real-ip": "7.7.7.7" }))).toBe("198.51.100.8");
+    expect(clientIp("::1", h({ "x-forwarded-for": "6.6.6.6, 198.51.100.8", "x-real-ip": "7.7.7.7" }))).toBe(
+      "198.51.100.8",
+    );
   });
   test("with no X-Forwarded-For, X-Real-IP", () => {
     expect(clientIp("127.0.0.1", h({ "x-real-ip": "198.51.100.7" }))).toBe("198.51.100.7");

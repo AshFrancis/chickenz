@@ -18,7 +18,11 @@ function isProxy(peer: string): boolean {
  */
 export function clientIp(peer: string | undefined, headers: Headers): string {
   if (!peer || !isProxy(peer)) return peer ?? "unknown";
-  const fwd = headers.get("x-forwarded-for")?.split(",").map((s) => s.trim()).filter(Boolean);
+  const fwd = headers
+    .get("x-forwarded-for")
+    ?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   if (fwd?.length) return fwd[fwd.length - 1]!;
   return headers.get("x-real-ip")?.trim() || peer;
 }
@@ -30,7 +34,12 @@ export function clientKey(ip: string): string {
   const h = head ? head.split(":") : [];
   const t = tail ? tail.split(":") : [];
   const groups = ip.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
-  return groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(":") + "::/64";
+  return (
+    groups
+      .slice(0, 4)
+      .map((g) => (parseInt(g, 16) || 0).toString(16))
+      .join(":") + "::/64"
+  );
 }
 
 /** One accepted report per key per `gapMs`; at most `maxKeys` remembered. */
