@@ -1,7 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import { GameRoom, type SocketData } from "./GameRoom";
 import { TournamentRoom } from "./TournamentRoom";
-import { clientIp, parseTally, ReportLimiter } from "./totals";
+import { clientIp, clientKey, parseTally, ReportLimiter } from "./totals";
 import type { ClientMessage, RoomInfo, GameMode, InputMessage } from "./protocol";
 import { generateJoinCode, validateTournamentConfig, validatePartialTournamentConfig } from "./protocol";
 import {
@@ -641,7 +641,7 @@ const server = Bun.serve<SocketData>({
       return Response.json(getTotals(), { headers: totalsHeaders });
     }
     if (req.method === "POST" && url.pathname === "/api/tally") {
-      const ip = clientIp(server.requestIP(req)?.address, req.headers);
+      const ip = clientKey(clientIp(server.requestIP(req)?.address, req.headers));
       const at = Date.now();
       if (!tallyLimiter.take(ip, at)) return new Response(null, { status: 429, headers: totalsHeaders });
       const tally = parseTally(await req.text().catch(() => ""));

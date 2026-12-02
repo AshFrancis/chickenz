@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { clientIp, parseTally, ReportLimiter } from "./totals";
+import { clientIp, clientKey, parseTally, ReportLimiter } from "./totals";
 
 const h = (o: Record<string, string>) => new Headers(o);
 
@@ -44,14 +44,8 @@ describe("ReportLimiter", () => {
     l.release("a", 0);
     expect(l.take("a", 20_100)).toBe(false);
   });
-  test("at most perMinute reports across all clients, then room again a minute on", () => {
-    const l = new ReportLimiter(20_000, 3);
-    const got = ["a", "b", "c", "d"].map((k, i) => l.take(k, i));
-    expect(got).toEqual([true, true, true, false]);
-    expect(l.take("d", 60_000)).toBe(true);
-  });
   test("never remembers more than maxKeys, even when all are recent", () => {
-    const l = new ReportLimiter(20_000, 1000, 3);
+    const l = new ReportLimiter(20_000, 3);
     for (let i = 0; i < 10; i++) l.take(`k${i}`, 1000 + i);
     expect(l.size).toBe(3);
     expect(l.take("k9", 1010)).toBe(false);
@@ -65,5 +59,21 @@ describe("parseTally", () => {
   });
   test("rejects what isn't a JSON object", () => {
     for (const t of ["", "x", "null", "[1,2]", '"s"', "5"]) expect(parseTally(t)).toBeNull();
+  });
+});
+
+describe("clientKey", () => {
+  test("IPv4 (and IPv4-mapped) addresses are their own key", () => {
+    expect(clientKey("198.51.100.7")).toBe("198.51.100.7");
+    expect(clientKey("::ffff:198.51.100.7")).toBe("::ffff:198.51.100.7");
+  });
+  test("every address in one IPv6 /64 shares a key", () => {
+    const k = clientKey("2001:db8:1:2::1");
+    expect(clientKey("2001:db8:1:2:ffff:ffff:ffff:ffff")).toBe(k);
+    expect(clientKey("2001:0db8:0001:0002:0:0:0:9")).toBe(k);
+    expect(clientKey("2001:db8:1:3::1")).not.toBe(k);
+  });
+  test("compressed forms that cut into the /64 expand correctly", () => {
+    expect(clientKey("2001:db8::1")).toBe(clientKey("2001:db8:0:0:5::"));
   });
 });

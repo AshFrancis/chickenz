@@ -7,6 +7,16 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
  * peer means the proxy: then the client is the last X-Forwarded-For entry, the one the proxy itself
  * appended (earlier entries and X-Real-IP can come from the client), else X-Real-IP.
  */
+/** The key one client reports under: an IPv6 address by its /64, which one machine can hold whole. */
+export function clientKey(ip: string): string {
+  if (!ip.includes(":") || ip.startsWith("::ffff:")) return ip;
+  const [head = "", tail = ""] = ip.split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const groups = ip.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
+  return groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(":") + "::/64";
+}
+
 export function clientIp(peer: string | undefined, headers: Headers): string {
   if (!peer || !LOOPBACK.has(peer)) return peer ?? "unknown";
   const fwd = headers.get("x-forwarded-for")?.split(",").map((s) => s.trim()).filter(Boolean);
@@ -14,16 +24,11 @@ export function clientIp(peer: string | undefined, headers: Headers): string {
   return headers.get("x-real-ip")?.trim() || peer;
 }
 
-/**
- * One accepted report per key per `gapMs`, and at most `perMinute` across all keys (addresses can be
- * faked if the proxy passes a client's header through); at most `maxKeys` remembered.
- */
+/** One accepted report per key per `gapMs`; at most `maxKeys` remembered. */
 export class ReportLimiter {
   private last = new Map<string, number>();
-  private recent: number[] = [];
   constructor(
     private readonly gapMs: number,
-    private readonly perMinute = 60,
     private readonly maxKeys = 50_000,
   ) {}
 
@@ -33,9 +38,6 @@ export class ReportLimiter {
    */
   take(key: string, now = Date.now()): boolean {
     if (now - (this.last.get(key) ?? -Infinity) < this.gapMs) return false;
-    while (this.recent.length && now - this.recent[0]! >= 60_000) this.recent.shift();
-    if (this.recent.length >= this.perMinute) return false;
-    this.recent.push(now);
     this.record(key, now);
     return true;
   }
@@ -43,8 +45,6 @@ export class ReportLimiter {
   /** Hands back the slot claimed at `at`, unless a newer claim has replaced it. */
   release(key: string, at: number): void {
     if (this.last.get(key) === at) this.last.delete(key);
-    const i = this.recent.lastIndexOf(at);
-    if (i >= 0) this.recent.splice(i, 1);
   }
 
   private record(key: string, now: number): void {
