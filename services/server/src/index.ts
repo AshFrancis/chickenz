@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import { GameRoom, type SocketData } from "./GameRoom";
 import { TournamentRoom } from "./TournamentRoom";
+import { clientIp, parseTally, ReportLimiter } from "./totals";
 import type { ClientMessage, RoomInfo, GameMode, InputMessage } from "./protocol";
 import { generateJoinCode, validateTournamentConfig, validatePartialTournamentConfig } from "./protocol";
 import {
@@ -448,16 +449,8 @@ const corsHeaders: Record<string, string> = {
 // browsers make no preflight
 const totalsHeaders: Record<string, string> = { ...corsHeaders, "Access-Control-Allow-Origin": "*" };
 
-// One match report per IP per TALLY_GAP_MS: a match takes longer than that
-const TALLY_GAP_MS = 20_000;
-const lastTally = new Map<string, number>();
-function checkTallyRate(ip: string): boolean {
-  const now = Date.now();
-  if (now - (lastTally.get(ip) ?? 0) < TALLY_GAP_MS) return false;
-  lastTally.set(ip, now);
-  if (lastTally.size > 50_000) for (const [k, t] of lastTally) if (now - t > TALLY_GAP_MS) lastTally.delete(k);
-  return true;
-}
+// One match report per client per 20 s: a match takes longer than that
+const tallyLimiter = new ReportLimiter(20_000);
 
 // Simple per-IP rate limiter for HTTP API endpoints
 const httpRateMap = new Map<string, { count: number; resetAt: number }>();
@@ -647,16 +640,13 @@ const server = Bun.serve<SocketData>({
       return Response.json(getTotals(), { headers: totalsHeaders });
     }
     if (req.method === "POST" && url.pathname === "/api/tally") {
-      const ip = server.requestIP(req)?.address ?? "unknown";
-      if (!checkTallyRate(ip)) return new Response(null, { status: 429, headers: totalsHeaders });
-      try {
-        const body = (await req.json()) as unknown;
-        if (!body || typeof body !== "object") throw new Error("not an object");
-        addTally(body as Record<string, unknown>);
-        return new Response(null, { status: 204, headers: totalsHeaders });
-      } catch {
-        return new Response(null, { status: 400, headers: totalsHeaders });
-      }
+      const ip = clientIp(server.requestIP(req)?.address, req.headers);
+      if (!tallyLimiter.allowed(ip)) return new Response(null, { status: 429, headers: totalsHeaders });
+      const tally = parseTally(await req.text().catch(() => ""));
+      if (!tally) return new Response(null, { status: 400, headers: totalsHeaders });
+      tallyLimiter.record(ip);
+      addTally(tally);
+      return new Response(null, { status: 204, headers: totalsHeaders });
     }
 
     // Leaderboard endpoint

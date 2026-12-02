@@ -649,4 +649,10 @@ describe("world totals", () => {
     expect(after.bogus).toBeUndefined();
     expect(after.doubleJumps ?? 0).toBe(before.doubleJumps ?? 0);
   });
+  test("a count exactly at its cap is kept whole; one over is cut to the cap", () => {
+    const before = getTotals().damage ?? 0;
+    addTally({ damage: TALLY_CAPS.damage! });
+    addTally({ damage: TALLY_CAPS.damage! + 1 });
+    expect((getTotals().damage ?? 0) - before).toBe(2 * TALLY_CAPS.damage!);
+  });
 });
