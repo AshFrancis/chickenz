@@ -494,7 +494,7 @@ const server = Bun.serve<SocketData>({
 
     // Rate limit API endpoints
     if (url.pathname.startsWith("/api/")) {
-      const ip = server.requestIP(req)?.address ?? "unknown";
+      const ip = clientIp(server.requestIP(req)?.address, req.headers);
       if (!checkHttpRate(ip)) {
         return Response.json({ error: "Too many requests" }, { status: 429, headers: corsHeaders });
       }
@@ -641,10 +641,12 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "POST" && url.pathname === "/api/tally") {
       const ip = clientIp(server.requestIP(req)?.address, req.headers);
-      if (!tallyLimiter.allowed(ip)) return new Response(null, { status: 429, headers: totalsHeaders });
+      if (!tallyLimiter.take(ip)) return new Response(null, { status: 429, headers: totalsHeaders });
       const tally = parseTally(await req.text().catch(() => ""));
-      if (!tally) return new Response(null, { status: 400, headers: totalsHeaders });
-      tallyLimiter.record(ip);
+      if (!tally) {
+        tallyLimiter.release(ip);
+        return new Response(null, { status: 400, headers: totalsHeaders });
+      }
       addTally(tally);
       return new Response(null, { status: 204, headers: totalsHeaders });
     }

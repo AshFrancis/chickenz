@@ -7,11 +7,11 @@ describe("clientIp", () => {
   test("a direct peer is the client", () => {
     expect(clientIp("203.0.113.5", h({ "x-real-ip": "1.2.3.4" }))).toBe("203.0.113.5");
   });
-  test("behind the local proxy, X-Real-IP is the client", () => {
-    expect(clientIp("127.0.0.1", h({ "x-real-ip": "198.51.100.7" }))).toBe("198.51.100.7");
+  test("behind the local proxy, the last X-Forwarded-For entry (the proxy's) wins over a client's X-Real-IP", () => {
+    expect(clientIp("::1", h({ "x-forwarded-for": "6.6.6.6, 198.51.100.8", "x-real-ip": "7.7.7.7" }))).toBe("198.51.100.8");
   });
-  test("else the last X-Forwarded-For entry, which the proxy added", () => {
-    expect(clientIp("::1", h({ "x-forwarded-for": "6.6.6.6, 198.51.100.8" }))).toBe("198.51.100.8");
+  test("with no X-Forwarded-For, X-Real-IP", () => {
+    expect(clientIp("127.0.0.1", h({ "x-real-ip": "198.51.100.7" }))).toBe("198.51.100.7");
   });
   test("a loopback peer with no headers stays itself", () => {
     expect(clientIp("127.0.0.1", h({}))).toBe("127.0.0.1");
@@ -21,23 +21,28 @@ describe("clientIp", () => {
 describe("ReportLimiter", () => {
   test("one report per key per gap; other keys unaffected", () => {
     const l = new ReportLimiter(20_000);
-    expect(l.allowed("a", 0)).toBe(true);
-    l.record("a", 0);
-    expect(l.allowed("a", 19_999)).toBe(false);
-    expect(l.allowed("b", 5_000)).toBe(true);
-    expect(l.allowed("a", 20_000)).toBe(true);
+    expect(l.take("a", 0)).toBe(true);
+    expect(l.take("a", 19_999)).toBe(false);
+    expect(l.take("b", 5_000)).toBe(true);
+    expect(l.take("a", 20_000)).toBe(true);
   });
-  test("checking alone records nothing (a rejected body doesn't use the slot)", () => {
+  test("parallel reports: only the first claim passes, before any body is read", () => {
     const l = new ReportLimiter(20_000);
-    l.allowed("a", 0);
-    expect(l.allowed("a", 1)).toBe(true);
+    const claims = Array.from({ length: 20 }, () => l.take("a", 0));
+    expect(claims.filter(Boolean).length).toBe(1);
+  });
+  test("a refused body hands its slot back", () => {
+    const l = new ReportLimiter(20_000);
+    expect(l.take("a", 0)).toBe(true);
+    l.release("a");
+    expect(l.take("a", 1)).toBe(true);
   });
   test("never remembers more than maxKeys, even when all are recent", () => {
     const l = new ReportLimiter(20_000, 3);
-    for (let i = 0; i < 10; i++) l.record(`k${i}`, 1000 + i);
+    for (let i = 0; i < 10; i++) l.take(`k${i}`, 1000 + i);
     expect(l.size).toBe(3);
-    expect(l.allowed("k9", 1010)).toBe(false);
-    expect(l.allowed("k0", 1010)).toBe(true);
+    expect(l.take("k9", 1010)).toBe(false);
+    expect(l.take("k0", 1010)).toBe(true);
   });
 });
 

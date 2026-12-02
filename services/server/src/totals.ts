@@ -4,15 +4,14 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
 /**
  * The client's address. Every region runs behind a reverse proxy on the same host, so a loopback
- * peer means the proxy: then the address it passes on (X-Real-IP, else the last X-Forwarded-For
- * entry, the one the proxy itself added) is the client's.
+ * peer means the proxy: then the client is the last X-Forwarded-For entry, the one the proxy itself
+ * appended (earlier entries and X-Real-IP can come from the client), else X-Real-IP.
  */
 export function clientIp(peer: string | undefined, headers: Headers): string {
   if (!peer || !LOOPBACK.has(peer)) return peer ?? "unknown";
-  const real = headers.get("x-real-ip")?.trim();
-  if (real) return real;
   const fwd = headers.get("x-forwarded-for")?.split(",").map((s) => s.trim()).filter(Boolean);
-  return fwd?.length ? fwd[fwd.length - 1]! : peer;
+  if (fwd?.length) return fwd[fwd.length - 1]!;
+  return headers.get("x-real-ip")?.trim() || peer;
 }
 
 /** One accepted report per key per `gapMs`; at most `maxKeys` remembered. */
@@ -23,13 +22,21 @@ export class ReportLimiter {
     private readonly maxKeys = 50_000,
   ) {}
 
-  /** Whether a report from `key` may be accepted now (nothing is recorded). */
-  allowed(key: string, now = Date.now()): boolean {
-    return now - (this.last.get(key) ?? -Infinity) >= this.gapMs;
+  /**
+   * Claims `key`'s slot if it's free: true when the report may go ahead. Claimed before the body is
+   * read, so reports sent in parallel can't all pass; `release` hands back the slot of one refused.
+   */
+  take(key: string, now = Date.now()): boolean {
+    if (now - (this.last.get(key) ?? -Infinity) < this.gapMs) return false;
+    this.record(key, now);
+    return true;
   }
 
-  /** Records an accepted report. */
-  record(key: string, now = Date.now()): void {
+  release(key: string): void {
+    this.last.delete(key);
+  }
+
+  private record(key: string, now: number): void {
     this.last.delete(key);
     this.last.set(key, now);
     if (this.last.size <= this.maxKeys) return;
