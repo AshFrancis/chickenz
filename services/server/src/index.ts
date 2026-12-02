@@ -1,7 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import { GameRoom, type SocketData } from "./GameRoom";
 import { TournamentRoom } from "./TournamentRoom";
-import { clientIp, clientKey, parseTally, ReportLimiter } from "./totals";
+import { clientIp, clientKey, parseTally, readCapped, ReportLimiter } from "./totals";
 import type { ClientMessage, RoomInfo, GameMode, InputMessage } from "./protocol";
 import { generateJoinCode, validateTournamentConfig, validatePartialTournamentConfig } from "./protocol";
 import {
@@ -645,10 +645,10 @@ const server = Bun.serve<SocketData>({
       const ip = clientKey(clientIp(server.requestIP(req)?.address, req.headers));
       const at = Date.now();
       if (!tallyLimiter.take(ip, at)) return new Response(null, { status: 429, headers: totalsHeaders });
-      // A report is a few hundred bytes; don't read a large body at all
-      const size = Number(req.headers.get("content-length") ?? 0);
-      const text = size > MAX_TALLY_BYTES ? "" : await req.text().catch(() => "");
-      const tally = text.length > MAX_TALLY_BYTES ? null : parseTally(text);
+      // A report is a few hundred bytes: stop reading past the cap, and keep the slot used
+      const text = await readCapped(req, MAX_TALLY_BYTES).catch(() => "");
+      if (text === null) return new Response(null, { status: 413, headers: totalsHeaders });
+      const tally = parseTally(text);
       if (!tally) {
         tallyLimiter.release(ip, at);
         return new Response(null, { status: 400, headers: totalsHeaders });

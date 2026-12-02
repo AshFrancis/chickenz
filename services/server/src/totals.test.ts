@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { clientIp, clientKey, parseTally, ReportLimiter } from "./totals";
+import { clientIp, clientKey, parseTally, readCapped, ReportLimiter } from "./totals";
 
 const h = (o: Record<string, string>) => new Headers(o);
 
@@ -83,5 +83,28 @@ describe("clientKey", () => {
   });
   test("compressed forms that cut into the /64 expand correctly", () => {
     expect(clientKey("2001:db8::1")).toBe(clientKey("2001:db8:0:0:5::"));
+  });
+});
+
+describe("readCapped", () => {
+  const chunked = (bytes: number) =>
+    new Request("http://x/", {
+      method: "POST",
+      body: new ReadableStream({
+        start(c) {
+          for (let i = 0; i < bytes; i += 1024) c.enqueue(new Uint8Array(Math.min(1024, bytes - i)).fill(97));
+          c.close();
+        },
+      }),
+    });
+  test("a small body is read whole", async () => {
+    expect(await readCapped(new Request("http://x/", { method: "POST", body: '{"kos":1}' }), 4096)).toBe('{"kos":1}');
+  });
+  test("a large chunked body (no Content-Length) stops at the cap", async () => {
+    expect(await readCapped(chunked(5_000_000), 4096)).toBeNull();
+  });
+  test("a declared length over the cap isn't read", async () => {
+    const r = new Request("http://x/", { method: "POST", body: "x", headers: { "content-length": "99999" } });
+    expect(await readCapped(r, 4096)).toBeNull();
   });
 });

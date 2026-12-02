@@ -73,6 +73,26 @@ export class ReportLimiter {
   }
 }
 
+/** The body as text, or null once it passes `max` bytes (read no further, chunked or not). */
+export async function readCapped(req: Request, max: number): Promise<string | null> {
+  if (Number(req.headers.get("content-length") ?? 0) > max) return null;
+  const reader = req.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
 /** A report body: a plain object whose counts are numbers. Other values are dropped; null when unusable. */
 export function parseTally(text: string): Record<string, number> | null {
   let body: unknown;

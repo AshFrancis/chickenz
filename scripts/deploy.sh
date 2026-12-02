@@ -14,7 +14,7 @@ set -euo pipefail
 
 # ── Server definitions ─────────────────────────────────────────
 # US is ash-server1 (OVH, Docker + Traefik), reached over Tailscale only. It builds from the
-# pushed main branch, so `server us` and `client` there both mean: deploy what's on GitHub.
+# pushed main branch (client included), so only server deploys reach it; client-only skips it.
 US_SERVER="ubuntu@100.80.126.19"
 EU_SERVER="root@89.167.92.60"
 ASIA_SERVER="root@5.223.61.107"
@@ -69,6 +69,7 @@ deploy_to_server() {
       log "[$region] Done."
     else
       err "[$region] Failed (is Tailscale up?). Carrying on with the other regions."
+      FAILED="$FAILED $region"
     fi
     return
   fi
@@ -116,9 +117,14 @@ fi
 
 # --- Deploy to target servers ---
 
+FAILED=""
 TARGETS=$(get_targets)
 for target in $TARGETS; do
   deploy_to_server "$target"
 done
 
+if [ -n "$FAILED" ]; then
+  err "Deploy failed for:$FAILED"
+  exit 1
+fi
 log "Deploy complete! Regions: $TARGETS"
