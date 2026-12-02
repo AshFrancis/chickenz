@@ -2,7 +2,7 @@
 
 /**
  * Whether a peer is the reverse proxy in front of us: loopback (nginx/Caddy on the host) or a
- * private address (Traefik on the Docker network). The app's port is never exposed publicly.
+ * private address (Traefik on the Docker network). Each proxy replaces a client-sent X-Forwarded-For.
  */
 function isProxy(peer: string): boolean {
   const ip = peer.startsWith("::ffff:") ? peer.slice(7) : peer;

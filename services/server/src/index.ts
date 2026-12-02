@@ -451,6 +451,7 @@ const totalsHeaders: Record<string, string> = { ...corsHeaders, "Access-Control-
 
 // One match report per client per 20 s: a match takes longer than that
 const tallyLimiter = new ReportLimiter(20_000);
+const MAX_TALLY_BYTES = 4096;
 
 // Simple per-IP rate limiter for HTTP API endpoints
 const httpRateMap = new Map<string, { count: number; resetAt: number }>();
@@ -495,7 +496,7 @@ const server = Bun.serve<SocketData>({
     // Rate limit API endpoints
     // Totals have their own limits; on cross-site title screens they'd fill the shared bucket
     if (url.pathname.startsWith("/api/") && url.pathname !== "/api/totals" && url.pathname !== "/api/tally") {
-      const ip = server.requestIP(req)?.address ?? "unknown";
+      const ip = clientKey(clientIp(server.requestIP(req)?.address, req.headers));
       if (!checkHttpRate(ip)) {
         return Response.json({ error: "Too many requests" }, { status: 429, headers: corsHeaders });
       }
@@ -644,7 +645,10 @@ const server = Bun.serve<SocketData>({
       const ip = clientKey(clientIp(server.requestIP(req)?.address, req.headers));
       const at = Date.now();
       if (!tallyLimiter.take(ip, at)) return new Response(null, { status: 429, headers: totalsHeaders });
-      const tally = parseTally(await req.text().catch(() => ""));
+      // A report is a few hundred bytes; don't read a large body at all
+      const size = Number(req.headers.get("content-length") ?? 0);
+      const text = size > MAX_TALLY_BYTES ? "" : await req.text().catch(() => "");
+      const tally = text.length > MAX_TALLY_BYTES ? null : parseTally(text);
       if (!tally) {
         tallyLimiter.release(ip, at);
         return new Response(null, { status: 400, headers: totalsHeaders });

@@ -60,8 +60,16 @@ deploy_to_server() {
   log "[$region] Deploying to $server..."
 
   if [ "$region" = "us" ]; then
-    ssh $SSH_OPTS "$server" /opt/ash-server1/scripts/deploy-from-git.sh chickenz
-    log "[$region] Done."
+    # Rebuilds and restarts the container from GitHub's main: only for server deploys
+    if [ "$MODE" != "server" ] && [ "$MODE" != "both" ]; then
+      warn "[$region] Skipped: US only deploys pushed main (use 'server us')."
+      return
+    fi
+    if ssh $SSH_OPTS "$server" /opt/ash-server1/scripts/deploy-from-git.sh chickenz; then
+      log "[$region] Done."
+    else
+      err "[$region] Failed (is Tailscale up?). Carrying on with the other regions."
+    fi
     return
   fi
 
