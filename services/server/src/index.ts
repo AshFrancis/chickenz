@@ -24,6 +24,8 @@ import {
   getCasualElo,
   updateCasualElo,
   getLeaderboard,
+  addTally,
+  getTotals,
   insertMatch,
   updateProofStatus,
   getRecentMatches,
@@ -442,6 +444,21 @@ const corsHeaders: Record<string, string> = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 };
 
+// The totals are public and read from other sites (patch.gg); reports are sent as text/plain so
+// browsers make no preflight
+const totalsHeaders: Record<string, string> = { ...corsHeaders, "Access-Control-Allow-Origin": "*" };
+
+// One match report per IP per TALLY_GAP_MS: a match takes longer than that
+const TALLY_GAP_MS = 20_000;
+const lastTally = new Map<string, number>();
+function checkTallyRate(ip: string): boolean {
+  const now = Date.now();
+  if (now - (lastTally.get(ip) ?? 0) < TALLY_GAP_MS) return false;
+  lastTally.set(ip, now);
+  if (lastTally.size > 50_000) for (const [k, t] of lastTally) if (now - t > TALLY_GAP_MS) lastTally.delete(k);
+  return true;
+}
+
 // Simple per-IP rate limiter for HTTP API endpoints
 const httpRateMap = new Map<string, { count: number; resetAt: number }>();
 const HTTP_RATE_WINDOW = 60_000; // 1 minute window
@@ -623,6 +640,23 @@ const server = Bun.serve<SocketData>({
         return Response.json(saved, { headers: corsHeaders });
       }
       return Response.json({ error: "Transcript not found" }, { status: 404, headers: corsHeaders });
+    }
+
+    // World totals: every site's matches add to them, and any site's title screen reads them
+    if (url.pathname === "/api/totals") {
+      return Response.json(getTotals(), { headers: totalsHeaders });
+    }
+    if (req.method === "POST" && url.pathname === "/api/tally") {
+      const ip = server.requestIP(req)?.address ?? "unknown";
+      if (!checkTallyRate(ip)) return new Response(null, { status: 429, headers: totalsHeaders });
+      try {
+        const body = (await req.json()) as unknown;
+        if (!body || typeof body !== "object") throw new Error("not an object");
+        addTally(body as Record<string, unknown>);
+        return new Response(null, { status: 204, headers: totalsHeaders });
+      } catch {
+        return new Response(null, { status: 400, headers: totalsHeaders });
+      }
     }
 
     // Leaderboard endpoint
